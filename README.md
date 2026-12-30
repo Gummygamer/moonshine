@@ -11,10 +11,10 @@ The stock selective mode queues compute pipelines and previously drawn graphics 
 The Windows demand build can display progress even while the game stops presenting frames. In PowerShell at the repository root, build the companion window with the .NET Framework compiler.
 
 ```powershell
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /out:MoonshineProgress.exe tools\moonshine\Progress.cs
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /resource:launcher\src\assets\moonshine-logo.png,moonshine.png /out:MoonshineProgress.exe tools\moonshine\Progress.cs
 ```
 
-Put MoonshineProgress.exe next to the runtime. Set `$env:MOONSHINE_PROGRESS = '1'` before starting it. The optional [Windows launcher](tools/moonshine/Play-Moonshine.cmd) expects moonshine-demand.exe, the overlay, D3D12 and shader-replace in the same folder. Check its D: paths before use.
+Put MoonshineProgress.exe next to the runtime. Set `$env:MOONSHINE_PROGRESS = '1'` before starting it. The optional [render launcher](tools/moonshine/Play-Moonshine-Render.cmd) expects moonshine-demand.exe, the overlay, D3D12 and shader-replace in the same folder. Check its D: paths before use.
 
 The window samples successful builds, pending pipelines and active compilation jobs every 250 ms. Active jobs can overlap pending work. The bar shows built divided by built plus pending. It can move backward as requests arrive. The window hides after 3.5 idle seconds in background mode.
 
@@ -44,11 +44,12 @@ $env:LARP_DATA_DIR = "$PWD\data"
 $env:LARP_CACHE_DIR = "$PWD\cache"
 $env:LARP_SHADER_REPLACE = "$PWD\shader-replace"
 $env:LARP_LAZY_PIPELINES = 'demand'
+$env:LARP_WAIT_PIPELINES = '1'
 $env:LARP_DEFERRED_DRAIN = '0'
 .\moonshine.exe run "$env:LARP_GAME_DIR\game_scarlett_master.exe" --console series-s --execute
 ```
 
-First use can pause a frame or interrupt a cutscene. The game cannot record past a missing compute pipeline, so idle workers also compile, without holding up startup, the compute shaders earlier runs used (`cache\pipelines\used-compute.txt`) and small neighbours of the ones just requested. Set `LARP_DEMAND_LOOKAHEAD=0` to turn that off. Leave `LARP_WAIT_PIPELINES` unset: `1` makes every graphics draw wait as well. Set `LARP_DEFERRED_DRAIN=1` to allow low-priority warming during play when the main queue is empty and resources permit. Set `LARP_LAZY_PIPELINES=1` for the original selective policy. The Native runtime is unchanged.
+First use can pause a frame or interrupt a cutscene. The game cannot record past a missing compute pipeline, so idle workers also compile, without holding up startup, the compute shaders earlier runs used (`cache\pipelines\used-compute.txt`) and small neighbours of the ones just requested. Set `LARP_DEMAND_LOOKAHEAD=0` to turn that off. The render launcher sets `LARP_WAIT_PIPELINES=1` so draws wait for missing pipelines. This can prevent missing geometry at the cost of longer pauses. The [original launcher](tools/moonshine/Play-Moonshine.cmd) leaves it unset. Set `LARP_DEFERRED_DRAIN=1` to allow low-priority warming during play when the main queue is empty and resources permit. Set `LARP_LAZY_PIPELINES=1` for the original selective policy. The Native runtime is unchanged.
 
 ## Pipeline tests
 
@@ -57,6 +58,7 @@ Run the isolated test in a fresh process because the scheduling policy is cached
 ```powershell
 cargo test --release --locked -p larp-gpu --lib pipeline::make:: -- --test-threads=2
 $env:LARP_LAZY_PIPELINES = 'demand'
+$env:LARP_WAIT_PIPELINES = '1'
 $env:LARP_DEFERRED_DRAIN = '0'
 cargo test --release --locked -p larp-gpu --lib demand_mode_first_request_only -- --ignored
 ```

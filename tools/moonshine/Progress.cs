@@ -10,6 +10,22 @@ class Progress : Form {
  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
  [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr h);
  readonly Process game;
+ readonly Bitmap logo = LoadLogo();
+ static Bitmap LoadLogo(){
+  using(var stream=typeof(Progress).Assembly.GetManifestResourceStream("moonshine.png"))
+  using(var original=Image.FromStream(stream)){
+   var scaled=new Bitmap(174,62);
+   using(var g=Graphics.FromImage(scaled)){
+    g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+    g.DrawImage(original,new Rectangle(0,0,174,62));
+   }
+   return scaled;
+  }
+ }
+ protected override void Dispose(bool disposing){
+  if(disposing){timer.Dispose();logo.Dispose();}
+  base.Dispose(disposing);
+ }
  volatile string latest;
  volatile bool closed;
  int ready,left,busy;
@@ -40,9 +56,12 @@ class Progress : Form {
  }
  protected override void OnPaint(PaintEventArgs e){
   var g=e.Graphics;
+  g.DrawImageUnscaled(logo,7,21);
+  g.DrawLine(Pens.DarkSlateGray,184,15,184,90);
+  g.TranslateTransform(180,0);
   using(var small=new Font("Segoe UI",13,FontStyle.Bold,GraphicsUnit.Pixel))
   using(var big=new Font("Segoe UI",19,FontStyle.Bold,GraphicsUnit.Pixel)){
-   g.DrawString(world?"MOONSHINE   /   BACKGROUND":"MOONSHINE   /   LOADING",small,Brushes.Turquoise,15,8);
+   g.DrawString(world?"BACKGROUND COMPILATION":"LOADING PIPELINES",small,Brushes.Turquoise,15,8);
    g.DrawString((DateTime.Now-game.StartTime).ToString(@"hh\:mm\:ss"),small,Brushes.WhiteSmoke,367,8);
    g.DrawString(ready+" built",big,Brushes.White,14,30);
    g.DrawString(left+" pending",big,Brushes.White,156,30);
@@ -55,7 +74,7 @@ class Progress : Form {
  Progress(Process proc){
   game=proc;FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
   DoubleBuffered=true;BackColor=Color.FromArgb(14,23,38);Opacity=.96;
-  StartPosition=FormStartPosition.Manual;ClientSize=new Size(450,105);
+  StartPosition=FormStartPosition.Manual;ClientSize=new Size(630,105);
   new Thread(Read){IsBackground=true}.Start();
   timer.Interval=250;timer.Tick+=Tick;timer.Start();
  }
