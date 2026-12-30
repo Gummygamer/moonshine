@@ -1,3 +1,47 @@
+# Moonshine
+
+Moonshine is a fork of [Tequila v0.8.2](https://github.com/recompdev/tequila/tree/v0.8.2) with optional on-demand graphics and compute pipeline compilation for the Classic Windows runtime.
+
+The stock selective mode queues compute pipelines and previously drawn graphics pipelines during startup. Moonshine's demand mode registers and deduplicates pipeline descriptions, then lets the first draw or dispatch request compilation. It skips speculative quad prewarming and startup history replay. The loading barrier still waits for requested work.
+
+## Build and run
+
+Use the upstream Windows build prerequisites below. From the repository root, run the following in PowerShell.
+
+```powershell
+cargo build --release --locked -p larp
+```
+
+Copy the built `target\release\tequila.exe` to your Tequila 0.8.2 installation as `moonshine.exe`, alongside the original executable, D3D12 runtime, SDL3 and shader replacements. Open PowerShell in that installation directory. Replace the example game folder with your own.
+
+```powershell
+$env:LARP_GAME_DIR = 'D:\Grand Theft Auto VI'
+$env:LARP_DATA_DIR = "$PWD\data"
+$env:LARP_CACHE_DIR = "$PWD\cache"
+$env:LARP_SHADER_REPLACE = "$PWD\shader-replace"
+$env:LARP_LAZY_PIPELINES = 'demand'
+$env:LARP_WAIT_PIPELINES = '1'
+$env:LARP_DEFERRED_DRAIN = '0'
+.\moonshine.exe run "$env:LARP_GAME_DIR\game_scarlett_master.exe" --console series-s --execute
+```
+
+First use can pause a frame or interrupt a cutscene. Set `LARP_DEFERRED_DRAIN=1` to allow low-priority warming during play when the main queue is empty and resources permit. Set `LARP_LAZY_PIPELINES=1` for the original selective policy. The Native runtime is unchanged.
+
+## Pipeline tests
+
+Run the isolated test in a fresh process because the scheduling policy is cached for the lifetime of the process.
+
+```powershell
+cargo test --release --locked -p larp-gpu --lib pipeline::make:: -- --test-threads=2
+$env:LARP_LAZY_PIPELINES = 'demand'
+$env:LARP_DEFERRED_DRAIN = '0'
+cargo test --release --locked -p larp-gpu --lib demand_mode_first_request_only -- --ignored
+```
+
+The original [license](LICENSE) and [credits](ATTRIBUTION.md) apply. The following documentation describes upstream Tequila.
+
+---
+
 # Tequila
 
 **[💬 Join Tequila on Fluxer](https://fluxer.gg/bRXXJq3X)** · **[☕ Support on Buy Me a Coffee](https://buymeacoffee.com/recompdev)**

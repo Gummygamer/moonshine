@@ -1202,7 +1202,8 @@ pub(crate) fn waiting() -> u64 {
 /// title's first screen-door fade with it finds it made instead of being
 /// drawn whole. Nothing waits for it. Returns whether it was queued now.
 pub(crate) fn prewarm(q: &Arc<Pending>) -> bool {
-    if q.base.is_none()
+    if startup_policy() == StartupPolicy::Demand
+        || q.base.is_none()
         || q.made.get().is_some()
         || q.warmed.load(Ordering::Relaxed)
         || q.queue_state.load(Ordering::Relaxed) != NOT_QUEUED
@@ -2324,7 +2325,15 @@ const DRAIN_RETRY: Duration = Duration::from_secs(1);
 
 fn deferred_drain() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| switch_on(std::env::var("LARP_DEFERRED_DRAIN").ok().as_deref()))
+    *ON.get_or_init(|| {
+        let setting = std::env::var("LARP_DEFERRED_DRAIN").ok();
+        if startup_policy() == StartupPolicy::Demand {
+            // In demand mode opt in explicitly to low-priority warming in play.
+            setting.as_deref().map(str::trim) == Some("1")
+        } else {
+            switch_on(setting.as_deref())
+        }
+    })
 }
 
 // Lazy creation is Tequila's selective startup. Keep skipped creations
@@ -2346,14 +2355,30 @@ fn drains_deferred(worker: usize, workers: usize, cap: usize, waiting: u64, play
     playing && waiting == 0 && worker < workers.min(cap).saturating_sub(1).min(DRAIN_WORKERS)
 }
 
-/// Lazy mode skips replay of the full creation list. Still prepare the
-/// pipelines a cutscene cannot afford to wait on during its first shots.
+// Local Classic 0.8.2 modification, 2026-12-29. Demand is opt-in.
+// Keep the original eager and selective policies for existing configurations.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StartupPolicy {
+    Eager,
+    Selective,
+    Demand,
+}
+
+fn parse_startup_policy(value: Option<&str>) -> StartupPolicy {
+    match value.map(str::trim) {
+        Some("demand") => StartupPolicy::Demand,
+        Some("1" | "on" | "true") => StartupPolicy::Selective,
+        _ => StartupPolicy::Eager,
+    }
+}
+
+fn startup_policy() -> StartupPolicy {
+    static MODE: OnceLock<StartupPolicy> = OnceLock::new();
+    *MODE.get_or_init(|| parse_startup_policy(std::env::var("LARP_LAZY_PIPELINES").ok().as_deref()))
+}
+
 fn lazy_pipelines() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("LARP_LAZY_PIPELINES")
-            .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
-    })
+    startup_policy() != StartupPolicy::Eager
 }
 
 /// Share one snapshot with the list reader. A title creation can win the
@@ -2491,6 +2516,21 @@ fn preload_on_creation(lazy: bool, compute: bool, tier: u8) -> bool {
 /// startup workers and render-phase fence, without replaying every permutation.
 pub(crate) fn created(p: Pending) -> Arc<Pending> {
     static START: std::sync::Once = std::sync::Once::new();
+    // Register and deduplicate without replay, predictions, or bulk submissions.
+    // ready() promotes the first real request, including compute, to REQUESTED.
+    // Only jobs actually requested enter WAITING. Keep the normal phase fence,
+    // cache maintenance, worker safety limits and stall monitoring intact.
+    if startup_policy() == StartupPolicy::Demand {
+        START.call_once(|| {
+            set_worker_phase(&HOLD, true);
+            tracing::info!("pipelines: on-demand startup (graphics and compute)");
+            progress();
+        });
+        CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
+        let p = shared(p);
+        defer(&p);
+        return p;
+    }
     let lazy = lazy_pipelines();
     let plan = predictions();
     START.call_once(|| {
@@ -6314,6 +6354,42 @@ mod tests {
                 assert_eq!(notified(REQUESTED), bulk || worker < 3);
             }
         }
+    }
+
+    #[test]
+    fn demand_mode_preserves_prior_settings() {
+        for v in [None, Some("0"), Some(""), Some("unknown")] {
+            assert_eq!(parse_startup_policy(v), StartupPolicy::Eager);
+        }
+        for v in ["1", " true ", "on"] {
+            assert_eq!(parse_startup_policy(Some(v)), StartupPolicy::Selective);
+        }
+        assert_eq!(parse_startup_policy(Some(" demand ")), StartupPolicy::Demand);
+    }
+
+    #[test]
+    #[ignore = "run alone with LARP_LAZY_PIPELINES=demand and LARP_DEFERRED_DRAIN=0"]
+    fn demand_mode_first_request_only() {
+        assert_eq!(startup_policy(), StartupPolicy::Demand);
+        assert!(!deferred_drain());
+        let compute = || Pending::new(vec![test_shader("compute", "1111222233334444")], None);
+        let cs = created(compute());
+        assert!(Arc::ptr_eq(&cs, &created(compute())));
+        let gfx = created(Pending::new(vec![test_shader("pixel", "aaaabbbbccccdddd")], None));
+        let quad = shared_quad(&gfx);
+        assert!(!prewarm(&quad));
+        for p in [&cs, &gfx, &quad] {
+            assert!(p.made.get().is_none());
+            assert_eq!(p.queue_state.load(Ordering::Relaxed), NOT_QUEUED);
+            assert!(ask_again(true, true, NOT_QUEUED));
+        }
+        assert!(!phases_pending(&LISTING, &WAITING));
+        let mut q = Queue::new();
+        assert_eq!(q.push(&cs, REQUESTED), Some(true));
+        assert_eq!(q.push(&cs, REQUESTED), None);
+        assert!(Arc::ptr_eq(&q.pop_requested(0).unwrap(), &cs));
+        assert!(!q.has_jobs());
+        assert_eq!(gfx.queue_state.load(Ordering::Relaxed), NOT_QUEUED);
     }
 
     #[test]
