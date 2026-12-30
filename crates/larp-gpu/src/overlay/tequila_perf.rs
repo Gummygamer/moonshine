@@ -23,7 +23,7 @@
 //! - Performs zero CPU/GPU work and releases cached backdrop memory when F9 is
 //!   hidden (`Size::Off`).
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use super::advisor::Diagnosis;
 use super::canvas::{Canvas, FontStyle, Rect, TextAlign};
@@ -31,30 +31,7 @@ use super::theme::{GlassTheme, blend, rgba};
 use crate::framewarp::{OverlayStats as FrameWarpStats, WarpState};
 use crate::hostmem::Pool;
 
-/// Embedded high-DPI Chrome Tequila script logo (`320×156` premultiplied RGBA,
-/// zlib-compressed from `launcher/src/assets/tequila-logo.png`).
-const TEQUILA_LOGO_W: u32 = 320;
-const TEQUILA_LOGO_H: u32 = 156;
-static TEQUILA_LOGO_ZLIB: &[u8] = include_bytes!("tequila_logo.rgba.zlib");
-
-fn tequila_logo_pixels() -> &'static [[u8; 4]] {
-    static PIXELS: OnceLock<Vec<[u8; 4]>> = OnceLock::new();
-    PIXELS.get_or_init(|| {
-        let count = (TEQUILA_LOGO_W as usize) * (TEQUILA_LOGO_H as usize);
-        let mut raw = vec![0u8; count * 4];
-        let (out, rc) = zlib_rs::decompress_slice(
-            &mut raw,
-            TEQUILA_LOGO_ZLIB,
-            zlib_rs::InflateConfig::default(),
-        );
-        if rc != zlib_rs::ReturnCode::Ok || out.len() != count * 4 {
-            return vec![[0, 0, 0, 0]; count];
-        }
-        raw.chunks_exact(4)
-            .map(|c| [c[0], c[1], c[2], c[3]])
-            .collect()
-    })
-}
+use super::moonshine::{MOONSHINE_LOGO_H, MOONSHINE_LOGO_W, moonshine_logo_pixels};
 
 /// Logical widths (before outer drop-shadow padding and DPI/panel scaling).
 pub(crate) const SIMPLE_W: f32 = 232.0;
@@ -988,9 +965,9 @@ pub(super) fn paint_shell(canvas: &mut Canvas, shell: Rect, s: f32, theme: &Glas
 }
 
 fn draw_logo(canvas: &mut Canvas, x: f32, cy: f32, h: f32) -> Rect {
-    let w = h * (TEQUILA_LOGO_W as f32 / TEQUILA_LOGO_H as f32);
+    let w = h * (MOONSHINE_LOGO_W as f32 / MOONSHINE_LOGO_H as f32);
     let rect = Rect::new(x, cy - h * 0.5, w, h);
-    canvas.draw_premul_rgba_bilinear(rect, TEQUILA_LOGO_W, TEQUILA_LOGO_H, tequila_logo_pixels());
+    canvas.draw_premul_rgba_bilinear(rect, MOONSHINE_LOGO_W, MOONSHINE_LOGO_H, moonshine_logo_pixels());
     rect
 }
 
@@ -1123,7 +1100,7 @@ fn label_value(
 
 fn paint_header(c: &mut Canvas, r: Rect, s: f32, snap: &PerfSnapshot, theme: &GlassTheme) {
     let p = &theme.palette;
-    let logo_w = (if snap.mode == HudMode::Simple { 14.0 } else { 16.0 }) * s * (TEQUILA_LOGO_W as f32 / TEQUILA_LOGO_H as f32);
+    let logo_w = (if snap.mode == HudMode::Simple { 14.0 } else { 16.0 }) * s * (MOONSHINE_LOGO_W as f32 / MOONSHINE_LOGO_H as f32);
     let left = r.x + logo_w + 10.0 * s;
     let font = 9.5 * s;
     let stamp = if snap.mode == HudMode::Simple {
@@ -1644,7 +1621,20 @@ pub(crate) struct PipelineProgress {
     pub(crate) made: u64,
     pub(crate) total: u64,
     pub(crate) fraction: f32,
+    // Only demand batches carry a foreground elapsed time.
+    elapsed: Option<String>,
     pub(crate) pressure: Option<String>,
+}
+
+impl PipelineProgress {
+    /// Use exact counts. The legacy 16-bit meter rounds 12 / 16 down to 74.99%.
+    fn percent(&self) -> u32 {
+        if self.made >= self.total {
+            100
+        } else {
+            (u128::from(self.made) * 100 / u128::from(self.total)) as u32
+        }
+    }
 }
 
 /// Recognises the `pipeline::make::progress_panel` layout pushed to `Place::Top`.
@@ -1655,9 +1645,13 @@ pub(crate) fn is_pipeline_progress_panel(panel: &super::Panel) -> bool {
 fn parse_pipeline_progress(panel: &super::Panel) -> Option<PipelineProgress> {
     let first = panel.rows.first()?;
     let title = first.spans.first()?.text.trim();
-    if !title.eq_ignore_ascii_case("Compiling pipelines") {
+    let elapsed = if title == "On-demand shaders" {
+        Some(first.spans.get(2)?.text.clone())
+    } else if title.eq_ignore_ascii_case("Compiling pipelines") {
+        None
+    } else {
         return None;
-    }
+    };
     let count_str = first.spans.get(1)?.text.trim();
     let (made_s, total_s) = count_str.split_once('/')?;
     let made: u64 = made_s.trim().parse().ok()?;
@@ -1678,7 +1672,7 @@ fn parse_pipeline_progress(panel: &super::Panel) -> Option<PipelineProgress> {
         .and_then(|r| r.spans.first())
         .map(|s| s.text.trim().to_owned())
         .filter(|s| !s.is_empty());
-    Some(PipelineProgress { made, total, fraction, pressure })
+    Some(PipelineProgress { made, total, fraction, pressure, elapsed })
 }
 
 #[derive(Clone)]
@@ -1687,6 +1681,7 @@ struct PipelineBackdropEntry {
     canvas_h: u32,
     scale_bits: u32,
     has_pressure: bool,
+    demand: bool,
     theme_name: &'static str,
     canvas: Canvas,
 }
@@ -1811,9 +1806,10 @@ pub(crate) fn render_pipeline_progress_for_output(
 ) -> Option<(Canvas, u32)> {
     let prog = parse_pipeline_progress(panel)?;
     let has_pressure = prog.pressure.is_some();
+    let demand = prog.elapsed.is_some();
     const PIPE_W: f32 = 320.0;
-    // pad(11) + title(16) + gap(8) + bar(4) + gap(8) + count(13) [+ gap(5) + pressure(13)] + pad(11)
-    let logical_h = if has_pressure { 89.0 } else { 71.0 };
+    // Two lines and a slim meter. Expand only while admission is throttled.
+    let logical_h = if has_pressure { 78.0 } else { 60.0 };
     let (scale, inset) = compute_scale(PIPE_W, logical_h, out_w, out_h, dpi, client_height, 100)?;
     let s = |v: f32| v * scale;
 
@@ -1831,8 +1827,8 @@ pub(crate) fn render_pipeline_progress_for_output(
     let theme_name = theme.palette.name;
     let x = shell.x + s(14.0);
     let w = shell.w - s(28.0);
-    let title_cy = shell.y + s(11.0 + 8.0);
-    let title = "Compiling shaders";
+    let title_cy = shell.y + s(16.0);
+    let title = if demand { "On-demand shaders" } else { "Compiling shaders" };
     let title_font = s(11.5);
 
     // 1. Reuse or paint the static shell, logo and title.
@@ -1845,6 +1841,7 @@ pub(crate) fn render_pipeline_progress_for_output(
                     && e.canvas_h == canvas_h
                     && e.scale_bits == scale_bits
                     && e.has_pressure == has_pressure
+                    && e.demand == demand
                     && e.theme_name == theme_name
             })
             .map(|e| e.canvas.clone())
@@ -1852,7 +1849,7 @@ pub(crate) fn render_pipeline_progress_for_output(
     .unwrap_or_else(|| {
         let mut c = Canvas::new(canvas_w, canvas_h);
         paint_shell(&mut c, shell, scale, theme, GLASS_OPACITY);
-        let logo = draw_logo(&mut c, x - s(1.0), title_cy, s(15.0));
+        let logo = draw_logo(&mut c, x - s(1.0), title_cy, s(19.0));
         let tx = logo.right() + s(9.0);
         c.fill_hline(tx - s(5.0), title_cy - s(5.0), 1.0, s(10.0), theme.divider);
         c.draw_text(
@@ -1869,16 +1866,21 @@ pub(crate) fn render_pipeline_progress_for_output(
             canvas_h,
             scale_bits,
             has_pressure,
+            demand,
             theme_name,
             canvas: c.clone(),
         });
         c
     });
 
-    // 2. Percentage on the right of the title.
+    // The demand queue can grow. Count outstanding jobs, never the whole game.
     let p = &theme.palette;
-    let pct = (prog.fraction * 100.0).floor().clamp(0.0, 100.0) as u32;
-    let pct_txt = draw_text!("{pct}%");
+    let pct = prog.percent();
+    let pct_txt = if demand {
+        draw_text!("{} left", fmt_count(prog.total.saturating_sub(prog.made)))
+    } else {
+        draw_text!("{pct}%")
+    };
     let pct_font = s(12.5);
     canvas.draw_text(
         x + w,
@@ -1892,7 +1894,7 @@ pub(crate) fn render_pipeline_progress_for_output(
 
     // 3. Slim bar: the Tequila horizon gradient over a quiet track.
     let bar_h = s(4.0).max(3.0);
-    let bar = Rect::new(x, shell.y + s(11.0 + 16.0 + 8.0), w, bar_h);
+    let bar = Rect::new(x, shell.y + s(29.0), w, bar_h);
     let bar_r = bar_h * 0.5;
     canvas.fill_rounded_rect(bar, bar_r, theme.meter_track);
     let fill_w = (w * prog.fraction).round();
@@ -1903,12 +1905,19 @@ pub(crate) fn render_pipeline_progress_for_output(
     }
 
     // 4. Count on the left, smoothed rate/ETA on the right, then memory note if throttled.
-    let count_cy = bar.bottom() + s(8.0 + 6.5);
-    let count_txt = draw_text!("{} of {} pipelines ready", fmt_count(prog.made), fmt_count(prog.total));
-    let pace_txt = update_pipeline_pace(prog.made, prog.total);
-    let cf = s(10.0);
+    let count_cy = bar.bottom() + s(13.0);
+    let count_txt = if demand && prog.total == 1 {
+        draw_text!("Compiling one pipeline")
+    } else if demand {
+        draw_text!("Batch  {} / {}  ·  {pct}%", fmt_count(prog.made), fmt_count(prog.total))
+    } else {
+        draw_text!("{} of {} pipelines ready", fmt_count(prog.made), fmt_count(prog.total))
+    };
+    let pace_txt = update_pipeline_pace(prog.made, prog.total)
+        .or_else(|| prog.elapsed.as_ref().map(|time| format!("{time} elapsed")));
+    let cf = s(10.5);
     if let Some(ref pace) = pace_txt {
-        let reserved = s(96.0).min(w * 0.4);
+        let reserved = Canvas::measure_text(FontStyle::Numeric, cf, pace).0 + s(10.0);
         canvas.draw_text_ellipsis(
             x,
             text_top(count_cy, FontStyle::Ui, cf, &count_txt),
@@ -2697,6 +2706,31 @@ pub(crate) mod tests {
             std::fs::create_dir_all(parent).expect("create preview dir");
         }
         std::fs::write(&path, png).expect("write preview PNG");
+    }
+
+    #[test]
+    fn demand_progress_displays_live_batch_and_elapsed_time() {
+        let theme = GlassTheme::from_palette(OverlayPalette::SUNSET);
+        let mut panel = progress_panel(12, 16, None);
+        panel.rows[0].spans[0].text = "On-demand shaders".into();
+        panel.rows[0].spans.push(super::super::Span {
+            column: 19, text: "2s".into(), tone: super::super::Tone::Value,
+        });
+        let parsed = parse_pipeline_progress(&panel).unwrap();
+        assert_eq!(parsed.elapsed.as_deref(), Some("2s"));
+        assert_eq!(parsed.total - parsed.made, 4);
+        assert_eq!(parsed.percent(), 75);
+        for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160)] {
+            let (canvas, _) = render_pipeline_progress_for_output(&panel, w, h, 96, h, &theme).unwrap();
+            assert!(canvas.width < w / 4 && canvas.height < h / 10);
+            if h == 1080 && let Some(path) = std::env::var_os("MOONSHINE_PREVIEW_OUT") {
+                let mut scene = preview_scene(400, 112);
+                canvas.composite_onto(&mut scene, 30, 16);
+                let rgb = scene.composite_over_rgb([0, 0, 0]);
+                std::fs::write(path, encode_png_rgb(400, 112, &rgb)).unwrap();
+            }
+        }
+        clear_pipeline_backdrop_cache();
     }
 
     #[test]

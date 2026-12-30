@@ -23,6 +23,7 @@ mod font;
 mod minibar;
 mod pagefile;
 pub mod perf;
+mod moonshine;
 mod tequila_perf;
 mod tequila_ui;
 mod theme;

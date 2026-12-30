@@ -3231,6 +3231,24 @@ fn report_stall(waiting: u64, finished: u64) -> bool {
     true
 }
 
+/// Only report sustained foreground work. An empty sample ends this batch,
+/// even if startup workers are still held for the next batch.
+#[derive(Default)]
+struct DemandBanner {
+    since: Option<Instant>,
+}
+
+impl DemandBanner {
+    fn elapsed(&mut self, waiting: u64, now: Instant) -> Option<u64> {
+        if waiting == 0 {
+            self.since = None;
+            return None;
+        }
+        let age = now.saturating_duration_since(*self.since.get_or_insert(now));
+        (age >= Duration::from_millis(500)).then(|| age.as_secs())
+    }
+}
+
 fn pipeline_banner_visible(
     banner: &str,
     hidden: bool,
@@ -3259,6 +3277,8 @@ fn progress() {
         // What was finished when the batch began, and since when the queue is empty.
         let mut batch_from = FINISHED.load(Ordering::Relaxed);
         let mut empty_since: Option<Instant> = None;
+        let demand = startup_policy() == StartupPolicy::Demand;
+        let mut timer = DemandBanner::default();
         let mut shown = None;
         let mut stall = StallWatch::default();
         let mut patience = Patience::new(batch_from, Instant::now());
@@ -3266,6 +3286,7 @@ fn progress() {
             std::thread::sleep(Duration::from_millis(250));
             let waiting = WAITING.load(Ordering::Relaxed);
             let finished = FINISHED.load(Ordering::Relaxed);
+            let elapsed = if demand { timer.elapsed(waiting, Instant::now()) } else { None };
             let made = finished.saturating_sub(batch_from);
             let of = made + waiting;
             let hold = HOLD.load(Ordering::Relaxed);
@@ -3301,8 +3322,8 @@ fn progress() {
                     );
                     super::shed_dxil();
                 }
-                if !HOLD.load(Ordering::Relaxed) {
-                    batch_from = FINISHED.load(Ordering::Relaxed);
+                if demand || !HOLD.load(Ordering::Relaxed) {
+                    batch_from = finished;
                     if shown.take().is_some() {
                         crate::overlay::hide_top();
                     }
@@ -3312,7 +3333,12 @@ fn progress() {
                 empty_since = None;
             }
             let at_phases = AT_PHASES.load(Ordering::Relaxed);
-            let visible = pipeline_banner_visible(&banner, hide_banner, hold, at_phases, waiting, of);
+            let visible = if demand {
+                elapsed.is_some() && !hide_banner && !matches!(banner.as_str(), "off" | "0")
+                    && (banner != "startup" || hold || at_phases)
+            } else {
+                pipeline_banner_visible(&banner, hide_banner, hold, at_phases, waiting, of)
+            };
             // Read the actual admission decision, including its recovery
             // thresholds. Never poll Windows or hold QUEUE during rendering.
             let pressure = if visible && waiting != 0 && bulk_building() {
@@ -3321,9 +3347,20 @@ fn progress() {
             } else {
                 None
             };
-            if visible && shown != Some((made, of, pressure)) {
-                shown = Some((made, of, pressure));
-                crate::overlay::show_at_top(progress_panel(made, of, pressure));
+            if visible && shown != Some((made, of, pressure, elapsed)) {
+                shown = Some((made, of, pressure, elapsed));
+                let mut panel = progress_panel(made, of, pressure);
+                if let Some(seconds) = elapsed {
+                    let spans = &mut panel.rows[0].spans;
+                    spans[0].text = "On-demand shaders".into();
+                    // The legacy text renderer uses the same row as the glass HUD.
+                    spans.push(crate::overlay::Span {
+                        column: 19,
+                        text: if seconds == 0 { "<1s".into() } else { format!("{seconds}s") },
+                        tone: crate::overlay::Tone::Value,
+                    });
+                }
+                crate::overlay::show_at_top(panel);
             } else if !visible && shown.take().is_some() {
                 crate::overlay::hide_top();
             }
@@ -6192,6 +6229,21 @@ mod tests {
         assert_eq!(WAITING.load(Ordering::Relaxed), 0);
         assert_eq!(BUSY.load(Ordering::Relaxed), 0);
         assert_eq!(FINISHED.load(Ordering::Relaxed), before + 2);
+    }
+
+    #[test]
+    fn demand_banner_ignores_brief_work_and_resets_between_batches() {
+        let mut timer = DemandBanner::default();
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        assert_eq!(timer.elapsed(1, t), None);
+        assert_eq!(timer.elapsed(1, at(499)), None);
+        assert_eq!(timer.elapsed(0, at(500)), None);
+        assert_eq!(timer.elapsed(1, at(750)), None);
+        assert_eq!(timer.elapsed(2, at(1250)), Some(0));
+        assert_eq!(timer.elapsed(1, at(2750)), Some(2));
+        assert_eq!(timer.elapsed(0, at(3000)), None);
+        assert_eq!(timer.elapsed(1, at(4000)), None);
     }
 
     #[test]

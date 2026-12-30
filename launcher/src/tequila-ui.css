@@ -150,15 +150,13 @@
   animation: teqWrite 0.19s cubic-bezier(0.3, 0.04, 0.26, 1) forwards;
 }
 
-.sig-t-bar { animation-delay: 0.04s; }
-.sig-t-stem { animation-delay: 0.215s; }
-.sig-e { animation-delay: 0.38s; }
-.sig-q { animation-delay: 0.555s; }
-.sig-q-stem { animation-duration: 0.12s; animation-delay: 0.685s; }
-.sig-u { animation-delay: 0.77s; }
-.sig-i { animation-duration: 0.135s; animation-delay: 0.965s; }
-.sig-l { animation-delay: 1.085s; }
-.sig-a { animation-delay: 1.26s; }
+.sig-m { animation-duration: 0.44s; animation-delay: 0.04s; }
+.sig-oo { animation-duration: 0.27s; animation-delay: 0.44s; }
+.sig-n { animation-delay: 0.68s; }
+.sig-s { animation-delay: 0.84s; }
+.sig-h { animation-delay: 0.99s; }
+.sig-i { animation-duration: 0.12s; animation-delay: 1.14s; }
+.sig-ne { animation-duration: 0.26s; animation-delay: 1.24s; }
 .sig-underline { animation-duration: 0.34s; animation-delay: 1.54s; }
 
 .sig-i-dot,

@@ -1,8 +1,18 @@
 # Moonshine
 
+<img src="launcher/src/assets/moonshine-logo.png" alt="Moonshine" width="360">
+
 Moonshine is a fork of [Tequila v0.8.2](https://github.com/recompdev/tequila/tree/v0.8.2) with optional on-demand graphics and compute pipeline compilation for the Classic Windows runtime.
 
 The stock selective mode queues compute pipelines and previously drawn graphics pipelines during startup. Moonshine's demand mode registers and deduplicates pipeline descriptions, then lets the first draw or dispatch request compilation. It skips speculative quad prewarming and startup history replay. The loading barrier still waits for requested work.
+
+## Reading the shader bar
+
+In Classic mode, enable **Lazy Pipeline Compilation** in the Moonshine launcher or use the command below. A foreground request must remain active for at least half a second before the bar appears. It clears when the queue empties. Background warming stays silent.
+
+The count and percentage describe the **current batch**. New requests can increase the total. The second line shows elapsed time until throughput stabilizes, then switches to pipelines per second and an estimated finish time. If the queue changes size or stops advancing, the estimate clears. A memory warning appears only when the worker limit is reduced. Set `LARP_HIDE_PIPELINE_BANNER=1` to hide the bar.
+
+![Moonshine shader bar with 12 of 16 pipelines complete](docs/moonshine-bar.png)
 
 ## Build and run
 

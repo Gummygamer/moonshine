@@ -16,37 +16,14 @@
 //! `LARP_OVERLAY_THEME` presets.
 
 use std::sync::atomic::Ordering;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use super::tequila_perf::draw_text;
 use super::canvas::{Canvas, FontStyle, Rect, TextAlign};
 use super::theme::{GlassTheme, blend, glass_theme, metrics, rgba};
 use super::{Band, Panel, Place, Row, Span, Tone};
 
-/// Embedded high-DPI chrome Tequila script logo (`320×156` premultiplied RGBA,
-/// zlib-compressed from `launcher/src/assets/tequila-logo.png`).
-const TEQUILA_LOGO_W: u32 = 320;
-const TEQUILA_LOGO_H: u32 = 156;
-static TEQUILA_LOGO_ZLIB: &[u8] = include_bytes!("tequila_logo.rgba.zlib");
-
-fn tequila_logo_pixels() -> &'static [[u8; 4]] {
-    static PIXELS: OnceLock<Vec<[u8; 4]>> = OnceLock::new();
-    PIXELS.get_or_init(|| {
-        let count = (TEQUILA_LOGO_W as usize) * (TEQUILA_LOGO_H as usize);
-        let mut raw = vec![0u8; count * 4];
-        let (out, rc) = zlib_rs::decompress_slice(
-            &mut raw,
-            TEQUILA_LOGO_ZLIB,
-            zlib_rs::InflateConfig::default(),
-        );
-        if rc != zlib_rs::ReturnCode::Ok || out.len() != count * 4 {
-            return vec![[0, 0, 0, 0]; count];
-        }
-        raw.chunks_exact(4)
-            .map(|c| [c[0], c[1], c[2], c[3]])
-            .collect()
-    })
-}
+use super::moonshine::{MOONSHINE_LOGO_H, MOONSHINE_LOGO_W, moonshine_logo_pixels};
 
 /// Logical design size of the floating Tequila F10 menu shell (before outer
 /// drop-shadow padding and resolution scaling).
@@ -1013,11 +990,11 @@ fn paint_header(canvas: &mut Canvas, model: &MenuModel, layout: &MenuLayout, the
     let p = &theme.palette;
     let cy = layout.header.center_y() + 1.0 * s;
 
-    // Chrome Tequila script logo.
+    // Chrome Moonshine script logo.
     let logo_h = 40.0 * s;
-    let logo_w = logo_h * (TEQUILA_LOGO_W as f32 / TEQUILA_LOGO_H as f32);
+    let logo_w = logo_h * (MOONSHINE_LOGO_W as f32 / MOONSHINE_LOGO_H as f32);
     let logo_rect = Rect::new(layout.shell.x + 22.0 * s, cy - logo_h * 0.5, logo_w, logo_h);
-    canvas.draw_premul_rgba_bilinear(logo_rect, TEQUILA_LOGO_W, TEQUILA_LOGO_H, tequila_logo_pixels());
+    canvas.draw_premul_rgba_bilinear(logo_rect, MOONSHINE_LOGO_W, MOONSHINE_LOGO_H, moonshine_logo_pixels());
 
     // Text tabs: the active one in white over a slim horizon-gradient line.
     let tab_font = 13.5 * s;
@@ -3777,9 +3754,9 @@ mod tests {
     }
 
     #[test]
-    fn tequila_logo_decodes_and_blits_cleanly() {
-        let px = tequila_logo_pixels();
-        assert_eq!(px.len(), (TEQUILA_LOGO_W as usize) * (TEQUILA_LOGO_H as usize));
+    fn moonshine_logo_decodes_and_blits_cleanly() {
+        let px = moonshine_logo_pixels();
+        assert_eq!(px.len(), (MOONSHINE_LOGO_W as usize) * (MOONSHINE_LOGO_H as usize));
         let mut opaque = 0usize;
         for &[r, g, b, a] in px {
             assert!(r <= a && g <= a && b <= a, "premultiplied invariant violated: {:?}", [r, g, b, a]);
@@ -3794,13 +3771,13 @@ mod tests {
         let mut canvas = Canvas::new(160, 80);
         canvas.draw_premul_rgba_bilinear(
             Rect::new(10.0, 10.0, 110.0, 52.0),
-            TEQUILA_LOGO_W,
-            TEQUILA_LOGO_H,
+            MOONSHINE_LOGO_W,
+            MOONSHINE_LOGO_H,
             px,
         );
         assert!(
             canvas.pixels.iter().any(|p| p[3] > 200 && p[0] > 140),
-            "blitted chrome Tequila logo should paint visible bright pixels"
+            "blitted chrome Moonshine logo should paint visible bright pixels"
         );
     }
 

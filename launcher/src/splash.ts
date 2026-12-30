@@ -107,7 +107,7 @@ function open(host: HTMLElement, logoUrl: string, backdropUrl?: string): void {
 
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
     splash.dataset.mode = 'still'
-    splash.insertAdjacentHTML('afterbegin', `${scenery(backdropUrl)}<img class="teq-splash-still" src="${logoUrl}" alt="Tequila" draggable="false" />`)
+    splash.insertAdjacentHTML('afterbegin', `${scenery(backdropUrl)}<img class="teq-splash-still" src="${logoUrl}" alt="Moonshine" draggable="false" />`)
     timer = window.setTimeout(() => leave('is-leaving', 260), 1000)
     return
   }
@@ -174,16 +174,14 @@ function scenery(backdropUrl?: string): string {
 
 /** Strokes in the order a hand writes them; each one uncovers its part of the picture. */
 const STROKES: readonly (readonly [name: string, width: number, path: string])[] = [
-  ['t-bar', 28, 'M 10 120 Q 106 82 208 58'],
-  ['t-stem', 26, 'M 110 92 Q 74 170 36 254'],
-  ['e', 28, 'M 108 168 Q 146 154 152 134 Q 154 118 134 128 Q 96 152 102 186 Q 108 206 146 184 L 170 164'],
-  ['q', 26, 'M 228 116 Q 204 108 182 142 Q 166 172 186 178 Q 208 172 242 108'],
-  ['q-stem', 16, 'M 244 106 Q 211 178 188 256'],
-  ['u', 28, 'M 280 98 L 258 152 Q 256 170 280 150 L 324 92 L 306 144 Q 308 158 342 126'],
-  ['i', 28, 'M 372 84 L 352 132 Q 356 148 394 114'],
-  ['l', 30, 'M 394 114 Q 424 62 448 16 L 400 124 Q 402 140 438 112'],
-  ['a', 28, 'M 490 68 Q 466 64 446 106 Q 440 126 462 118 L 498 76 L 488 114 Q 496 124 538 86'],
-  ['underline', 22, 'M 74 262 C 190 218 332 174 440 168 Q 484 168 484 206'],
+  ['m', 34, 'M 28 100 Q 53 55 119 29 Q 134 22 120 47 L 14 182 L 185 36 Q 204 18 190 48 L 133 142 Q 139 157 186 112'],
+  ['oo', 29, 'M 223 93 Q 201 64 183 116 Q 174 153 208 126 Q 228 109 222 87 Q 233 84 255 86 Q 237 65 224 115 Q 222 143 254 111 L 266 85'],
+  ['n', 29, 'M 284 80 L 262 125 Q 333 39 309 96 Q 290 139 335 94'],
+  ['s', 27, 'M 357 70 Q 330 79 342 98 Q 349 129 315 113 L 362 91'],
+  ['h', 29, 'M 355 112 Q 421 -17 393 43 L 364 107 Q 425 45 399 98 L 428 91'],
+  ['i', 26, 'M 435 69 Q 401 128 449 89'],
+  ['ne', 28, 'M 455 65 L 438 105 Q 499 38 481 83 Q 480 111 530 61 Q 504 46 499 90 Q 504 112 550 82'],
+  ['underline', 25, 'M 548 82 Q 566 116 481 118 Q 186 135 99 186'],
 ]
 
 function handwriting(logoUrl: string): string {
@@ -192,16 +190,16 @@ function handwriting(logoUrl: string): string {
   return `
     <div class="teq-splash-stage">
       <div class="teq-splash-glow" aria-hidden="true"></div>
-      <svg class="teq-splash-svg" viewBox="0 0 560 276" role="img" aria-label="Tequila">
+      <svg class="teq-splash-svg" viewBox="0 0 560 200" role="img" aria-label="Moonshine">
         <defs>
-          <mask id="teq-sig-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="560" height="276">
-            <rect width="560" height="276" fill="black" />
+          <mask id="teq-sig-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="560" height="200">
+            <rect width="560" height="200" fill="black" />
             <g fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round">${strokes}</g>
-            <circle class="sig-i-dot" cx="386" cy="56" r="22" fill="white" />
-            <rect class="sig-final-fill" width="560" height="276" fill="white" />
+            <circle class="sig-i-dot" cx="437" cy="45" r="25" fill="white" />
+            <rect class="sig-final-fill" width="560" height="200" fill="white" />
           </mask>
         </defs>
-        <image href="${logoUrl}" width="560" height="276" mask="url(#teq-sig-mask)" />
+        <image href="${logoUrl}" width="560" height="200" mask="url(#teq-sig-mask)" />
       </svg>
     </div>`
 }

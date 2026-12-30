@@ -972,7 +972,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         )
         .env(
             "LARP_LAZY_PIPELINES",
-            if launch.lazy_pipelines { "1" } else { "0" },
+            if launch.lazy_pipelines { "demand" } else { "0" },
         )
         .env(
             "LARP_PERF_OVERLAY",

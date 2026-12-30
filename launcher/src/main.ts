@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import tequilaLogoUrl from './assets/tequila-logo.png'
+import moonshineLogoUrl from './assets/moonshine-logo.png'
 import cinemaStageUrl from './assets/cinema-stage.jpg'
 import { version as packageVersion } from '../package.json'
 import { initLiquidGlass } from './liquid-glass'
@@ -5775,7 +5775,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       const frame = el('app-frame')
       if (!frame || gameRuns()) break
       const { replaySignatureSplash } = (await import('./splash')) as any
-      replaySignatureSplash?.(frame, tequilaLogoUrl, cinemaStageUrl)
+      replaySignatureSplash?.(frame, moonshineLogoUrl, cinemaStageUrl)
       break
     }
     case 'check-update':
@@ -6458,9 +6458,9 @@ function mountShell(): void {
     <div class="app-frame teq-shell" id="app-frame" data-tab="${tab}">
       <header class="top-nav" data-tauri-drag-region>
         <div class="top-nav-brand" data-tauri-drag-region>
-          <button type="button" class="brand-home" data-tab="Play" title="Tequila — Home">
-            <img class="brand-logo-img" src="${tequilaLogoUrl}" alt="Tequila" draggable="false" />
-            <span class="brand-logo-fallback">Tequila</span>
+          <button type="button" class="brand-home" data-tab="Play" title="Moonshine — Home">
+            <img class="brand-logo-img" src="${moonshineLogoUrl}" alt="Moonshine" draggable="false" />
+            <span class="brand-logo-fallback">Moonshine</span>
           </button>
         </div>
 
@@ -6506,14 +6506,14 @@ function mountShell(): void {
         <div class="teq-cinema-stage" style="background-image:url('${cinemaStageUrl}')" aria-hidden="true"></div>
         <main class="canvas" id="canvas">
           <div class="canvas-inner">
-            <section class="teq-hero" id="teq-hero" aria-label="Tequila Command Center">
+            <section class="teq-hero" id="teq-hero" aria-label="Moonshine Command Center">
               <div class="teq-hero-bg" style="background-image:url('${cinemaStageUrl}')" aria-hidden="true"></div>
               <div class="teq-hero-scrim" aria-hidden="true"></div>
               <div class="teq-hero-content">
                 <div class="teq-hero-left">
                   <div class="teq-hero-brand">
-                    <img class="teq-hero-logo" src="${tequilaLogoUrl}" alt="Tequila" draggable="false" />
-                    <span class="teq-hero-fallback">Tequila</span>
+                    <img class="teq-hero-logo" src="${moonshineLogoUrl}" alt="Moonshine" draggable="false" />
+                    <span class="teq-hero-fallback">Moonshine</span>
                   </div>
                   <div class="teq-hero-copy">
                     <h1 class="page-title" id="topbar-title">Play</h1>
@@ -6606,7 +6606,7 @@ async function main(): Promise<void> {
   // The film is the first thing seen: it covers the page before its first
   // picture, and everything below gets ready behind it.
   const frameEl = el('app-frame')
-  if (frameEl) playSignatureSplash(frameEl, tequilaLogoUrl, cinemaStageUrl)
+  if (frameEl) playSignatureSplash(frameEl, moonshineLogoUrl, cinemaStageUrl)
   watchHeader()
   const [started, running, benchmark] = await Promise.all([
     invoke<Bootstrap>('bootstrap'),
