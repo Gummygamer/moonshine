@@ -8,6 +8,8 @@
 
 pub mod bvh;
 pub mod dxbc;
+/// Opt-in material sampling and near-field streaming policy.
+pub mod perceptual;
 pub mod dxil;
 pub mod emit;
 pub mod gfx10;

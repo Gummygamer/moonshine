@@ -19321,6 +19321,11 @@ impl<'a> Lower<'a> {
                 .ok_or("an untracked sampler")?;
             // Comparison: the reference value is the first address after
             // the bias, and the sampler is a comparison sampler.
+            let priority = if self.s.pixel && kind == 2 {
+                super::by_hash::current_lowering().priority_bias
+            } else {
+                0
+            };
             let cmp = matches!(op, 64 | 65);
             if cmp && (*a16 || dmask.count_ones() != 1) {
                 return Err("a comparison sample of 16-bit coordinates or several channels");
@@ -19606,6 +19611,13 @@ impl<'a> Lower<'a> {
                     args.push(self.s.m.f32(0));
                     Some(("sampleLevel.f32", 62))
                 }
+                // Bias filtered 2D colour lookups only. Keep the minimum LOD
+                // clamp, explicit levels, gathers and comparison reads intact.
+                60 if priority != 0 => {
+                    args.extend(&os);
+                    args.extend([self.s.m.f32(priority), clamp]);
+                    Some(("sampleBias.f32", 61))
+                }
                 60 => {
                     args.extend(&os);
                     args.push(clamp);
@@ -19615,6 +19627,14 @@ impl<'a> Lower<'a> {
                     let bias = read_bias(self)?;
                     args.extend(&os);
                     if self.s.pixel {
+                        let bias = if priority != 0 {
+                            let offset = self.s.m.f32(priority);
+                            let sum = self.s.m.bin(c, Bin::Add, bias, offset);
+                            let floor = self.s.m.f32((-16.0f32).to_bits());
+                            self.binary(35, sum, floor)
+                        } else {
+                            bias
+                        };
                         args.extend([bias, clamp]);
                         Some(("sampleBias.f32", 61))
                     } else {
@@ -19668,6 +19688,11 @@ impl<'a> Lower<'a> {
                         g[k] = to_float(self, x);
                         let y = addr_packed(self, first + deriv_regs, k)?;
                         g[3 + k] = to_float(self, y);
+                        if priority != 0 {
+                            let factor = self.s.m.f32(f32::from_bits(priority).exp2().to_bits());
+                            g[k] = self.s.m.bin(c, Bin::Mul, g[k], factor);
+                            g[3 + k] = self.s.m.bin(c, Bin::Mul, g[3 + k], factor);
+                        }
                     }
                     args.extend(&os);
                     args.extend(g);

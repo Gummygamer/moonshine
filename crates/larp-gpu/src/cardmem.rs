@@ -455,7 +455,12 @@ pub fn texture_drop() -> u32 {
 /// (LarpCity PR #5691.)
 pub fn band_drop(band: u32) -> u32 {
     BAND_CALLS.fetch_add(1, Relaxed);
-    texture_drop().max(adaptive_drop(PRESSURE_LEVEL.load(Relaxed) as u32, band))
+    let pressure = PRESSURE_LEVEL.load(Relaxed) as u32;
+    let mut base = texture_drop();
+    if larp_shader::perceptual::enabled() {
+        base = larp_shader::perceptual::near_drop(base, pressure, band);
+    }
+    base.max(adaptive_drop(pressure, band))
 }
 
 /// Bands chosen since the start, for the pressure's periodic line.

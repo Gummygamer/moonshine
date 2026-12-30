@@ -26,7 +26,14 @@ rem Prefer near detail. Use --low-vram for a smaller output if needed.
 set "LARP_DRAW_SCALE=80%%"
 set "LARP_FULL_REFLECTIONS=off"
 set "LARP_RESOLUTION=1600x900"
-if /i "%~1"=="--low-vram" set "LARP_RESOLUTION=1280x720"
+set "LARP_MOONSHINE_PERCEPTUAL=1"
+if /i "%~1"=="--1080p" set "LARP_RESOLUTION=1920x1080"
+if /i "%~1"=="--baseline" set "LARP_MOONSHINE_PERCEPTUAL=0"
+if /i "%~1"=="--low-vram" (
+ set "LARP_MOONSHINE_PERCEPTUAL=0"
+ set "LARP_RESOLUTION=1280x720"
+)
+echo Moonshine - perceptual detail %LARP_MOONSHINE_PERCEPTUAL%, output %LARP_RESOLUTION%
 set "LARP_COPY_SLAB_BUDGET=1"
 set "LARP_DSTORAGE_CACHE_GB=4"
 set "action=--execute"

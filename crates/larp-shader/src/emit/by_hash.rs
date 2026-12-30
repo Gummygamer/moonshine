@@ -827,6 +827,7 @@ const DECAL_GUARDED_RECIPROCALS: &[(u64, &[usize])] = &[
 pub(super) struct Lowering {
     /// [`ALIKE`].
     pub alike: bool,
+    pub priority_bias: u32,
     /// [`HALF_WAVE_LDS`].
     pub halves: bool,
     /// [`BATCHED_LANE_READS`].
@@ -872,11 +873,21 @@ pub(super) const SORT_RAY_TILES: [u64; 2] = [0xa1bf_269d_5b19_f025, 0xb131_7a69_
 
 /// The lowering details of the program in `c`.
 pub(super) fn lowering(c: &Container) -> Lowering {
-    lowering_of(hash(c))
+    let mut l = lowering_of(hash(c));
+    l.priority_bias = priority_bias(c);
+    l
+}
+
+fn priority_bias(c: &Container) -> u32 {
+    if !crate::perceptual::enabled() {
+        return 0;
+    }
+    crate::perceptual::material(c.raw).map_or(0, |(_, bias)| bias.to_bits())
 }
 
 pub(super) fn lowering_of(h: u64) -> Lowering {
     Lowering {
+        priority_bias: 0,
         alike: ALIKE.contains(&h),
         halves: HALF_WAVE_LDS.contains(&h),
         // AlphTransmissionPrefilterMip and DepthProcessingHBO read lane 32 in runs.
@@ -958,6 +969,7 @@ thread_local! {
     /// The lowering details of the program being emitted on this thread ([`enter_lowering`]).
     static LOWERING: std::cell::Cell<Lowering> =
         const { std::cell::Cell::new(Lowering {
+            priority_bias: 0,
             alike: false,
             halves: false,
             batch: false,
@@ -1597,11 +1609,18 @@ fn rules_for_tune(c: &Container, h: u64, tune: Option<tune_table::ShaderTuneVec>
         });
         any = true;
     }
+    // Separate cache records only for pixel shaders with a priority rule.
+    let bias = priority_bias(c);
+    if bias != 0 {
+        f.u64(0x4d53424941530001);
+        f.u32(bias);
+        any = true;
+    }
     // the lowering lists
     let l = lowering_of(h);
     if l != Lowering::default() {
         let Lowering {
-            alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
+            priority_bias: _, alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
             bounded_scalar_reads, local_wave_body, uint_buffer, rounded_points, submerged_volume_columns,
             lds_title_bounds, cube_array_sample, decal_guarded_reciprocals, own_walks,
         } = l;
