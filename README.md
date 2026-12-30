@@ -6,6 +6,20 @@ Moonshine is a fork of [Tequila v0.8.2](https://github.com/recompdev/tequila/tre
 
 The stock selective mode queues compute pipelines and previously drawn graphics pipelines during startup. Moonshine's demand mode registers and deduplicates pipeline descriptions, then lets the first draw or dispatch request compilation. It skips speculative quad prewarming and startup history replay. The loading barrier still waits for requested work.
 
+## Live progress during loading
+
+The Windows demand build can display progress even while the game stops presenting frames. In PowerShell at the repository root, build the companion window with the .NET Framework compiler.
+
+```powershell
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /out:MoonshineProgress.exe tools\moonshine\Progress.cs
+```
+
+Put MoonshineProgress.exe next to the runtime. Set `$env:MOONSHINE_PROGRESS = '1'` before starting it. The optional [Windows launcher](tools/moonshine/Play-Moonshine.cmd) expects moonshine-demand.exe, the overlay, D3D12 and shader-replace in the same folder. Check its D: paths before use.
+
+The window samples successful builds, pending pipelines and active compilation jobs every 250 ms. Active jobs can overlap pending work. The bar shows built divided by built plus pending. It can move backward as requests arrive. The window hides after 3.5 idle seconds in background mode.
+
+With `LARP_DEFER_LISTS` unset, demand mode records ahead while workers translate command lists. It waits at least 300 presented frames after the first world rendering threshold before handing translation back to the game. Long first-use pauses are still possible.
+
 ## Reading the shader bar
 
 In Classic mode, enable **Lazy Pipeline Compilation** in the Moonshine launcher or use the command below. A foreground request must remain active for at least half a second before the bar appears. It clears when the queue empties. Background warming stays silent.
@@ -30,12 +44,11 @@ $env:LARP_DATA_DIR = "$PWD\data"
 $env:LARP_CACHE_DIR = "$PWD\cache"
 $env:LARP_SHADER_REPLACE = "$PWD\shader-replace"
 $env:LARP_LAZY_PIPELINES = 'demand'
-$env:LARP_WAIT_PIPELINES = '1'
 $env:LARP_DEFERRED_DRAIN = '0'
 .\moonshine.exe run "$env:LARP_GAME_DIR\game_scarlett_master.exe" --console series-s --execute
 ```
 
-First use can pause a frame or interrupt a cutscene. Set `LARP_DEFERRED_DRAIN=1` to allow low-priority warming during play when the main queue is empty and resources permit. Set `LARP_LAZY_PIPELINES=1` for the original selective policy. The Native runtime is unchanged.
+First use can pause a frame or interrupt a cutscene. The game cannot record past a missing compute pipeline, so idle workers also compile, without holding up startup, the compute shaders earlier runs used (`cache\pipelines\used-compute.txt`) and small neighbours of the ones just requested. Set `LARP_DEMAND_LOOKAHEAD=0` to turn that off. Leave `LARP_WAIT_PIPELINES` unset: `1` makes every graphics draw wait as well. Set `LARP_DEFERRED_DRAIN=1` to allow low-priority warming during play when the main queue is empty and resources permit. Set `LARP_LAZY_PIPELINES=1` for the original selective policy. The Native runtime is unchanged.
 
 ## Pipeline tests
 

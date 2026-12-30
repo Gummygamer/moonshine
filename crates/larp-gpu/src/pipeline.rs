@@ -1284,6 +1284,14 @@ pub(crate) fn bound(this: This) {
     }
 }
 
+/// Asks for `this` ahead of the draw or dispatch just written down with it
+/// (`crate::list::thin`, demand mode).
+pub(crate) fn expect(this: This) {
+    if !this.is_null() {
+        make::expect(pipeline(this).host.pending());
+    }
+}
+
 #[cold]
 fn first_bind(p: &Pipeline, this: This) {
     if p.bound.swap(true, Ordering::Relaxed) {
@@ -1412,6 +1420,7 @@ pub(crate) fn making() -> u64 {
 /// Pipelines currently retained for use, excluding discarded warmups and cold releases.
 pub(crate) use make::live_count as live_host_count;
 pub(crate) use make::cut_counts;
+pub(crate) use make::{demand_lookahead, world_drawn};
 
 /// Host pipelines, for the performance panel: made (compiled by the
 /// driver) and loaded from the library since the start; being made now (our

@@ -42,6 +42,14 @@
 //! ours or the title's own translate them is tried and chosen while the
 //! title runs ([`adapt`]).
 //!
+//! `LARP_LAZY_PIPELINES=demand` with `LARP_DEFER_LISTS` unset: written down
+//! too, and translated by threads of ours until the world is drawn
+//! ([`loading`]). The title then never stands at a dispatch whose pipeline is
+//! not made: it goes on to record the rest of the load, and each pipeline the
+//! rest needs is asked for as it is recorded ([`Front::expect`]), so they are
+//! made side by side and not one after another. Once the world is drawn the
+//! title's own threads translate.
+//!
 //! Size translators against the frame CPU pool and yield to streaming bursts.
 
 use super::*;
@@ -77,7 +85,8 @@ pub(crate) fn on() -> bool {
         // pacing d95 27.1 to 15.7 ms, CPU prep 9.34 to 7.47 ms, peak VRAM -512 MB,
         // average FPS 25.85 to 26.00 (light scenes lose ~13%). Opt in with
         // `LARP_DEFER_LISTS=1`/`on`, or `auto`.
-        let enabled = matches!(asked.as_deref(), Some("1" | "on" | "true" | "yes" | "auto"));
+        let demand = asked.is_none() && crate::pipeline::demand_lookahead();
+        let enabled = demand || matches!(asked.as_deref(), Some("1" | "on" | "true" | "yes" | "auto"));
         if !enabled {
             return false;
         }
@@ -88,6 +97,11 @@ pub(crate) fn on() -> bool {
             return false;
         }
         let _ = AUTO.set(auto);
+        if demand {
+            LOADING.store(true, Relaxed);
+            let _ = DEMAND.set(());
+            tracing::info!("deferred lists: on until the world is drawn, so a load asks for its pipelines side by side (LARP_LAZY_PIPELINES=demand)");
+        }
         start();
         true
     })
@@ -109,9 +123,28 @@ fn deferring() -> bool {
     DEFERRING.load(Relaxed)
 }
 
+/// Set where demand mode turned the deferral on.
+static DEMAND: OnceLock<()> = OnceLock::new();
+/// Demand mode's deferral, while the world is not drawn.
+static LOADING: AtomicBool = AtomicBool::new(false);
+
+/// Whether nothing may be translated on the title's threads for speed: such a
+/// translation can stand seconds at a pipeline being made.
+fn loading() -> bool {
+    LOADING.load(Relaxed)
+}
+
 /// A frame the title presented (`crate::host`'s meter): with
 /// `LARP_DEFER_LISTS=auto`, tells [`adapt`], which may switch who translates.
 pub(crate) fn frame(now: std::time::Instant) {
+    if DEMAND.get().is_some() {
+        let loading = !crate::pipeline::world_drawn();
+        if LOADING.swap(loading, Relaxed) != loading {
+            DEFERRING.store(loading, Relaxed);
+            tracing::info!(loading, "deferred lists (demand): {} translate", if loading { "threads of ours" } else { "the title's threads" });
+        }
+        return;
+    }
     if !AUTO.get().copied().unwrap_or(false) {
         return;
     }
@@ -245,6 +278,8 @@ pub(super) struct Front {
     /// into [`Recording`]'s `inner.refs` at [`Self::hand_over`].
     refs: Vec<usize>,
     retained: Retained,
+    /// The pipeline bound where the title records now ([`Self::expect`]).
+    pipeline: usize,
     /// Any command whose translation could be observed outside this list.
     has_work: bool,
     /// Even a state-only prefix can have external work recorded on its back.
@@ -317,7 +352,19 @@ impl Front {
         self.closed = false;
         self.submitted = false;
         self.retain(pipeline);
+        self.pipeline = pipeline as usize;
         self.put(RESET, &[pipeline as u64]);
+    }
+
+    /// Asks for the pipeline a draw or dispatch being written down uses,
+    /// long before a thread of ours comes to it.
+    #[inline]
+    fn expect(&mut self, op: u64, args: &[u64]) {
+        if op == Plain::SET_PIPELINE as u64 {
+            self.pipeline = args[0] as usize;
+        } else if uses_pipeline(op) && loading() {
+            crate::pipeline::expect(self.pipeline as This);
+        }
     }
 
     #[inline]
@@ -325,6 +372,7 @@ impl Front {
         if self.closed || self.recording.is_none() {
             return;
         }
+        self.expect(op, args);
         self.has_work |= !is_pure_state_op(op);
         self.words.push(op | (args.len() as u64) << 16);
         self.words.extend_from_slice(args);
@@ -397,15 +445,18 @@ impl Front {
         // here too ([`close_inline`]): its translation costs less than the
         // wake of a thread of ours, and it is not left behind larger lists
         // in [`READY`] for the submitter to wait on.
-        if translate_inline(deferring(), REWRITING.get(), stream_pressure)
-            || close_inline(tiny_at_close(), REWRITING.get(), self.closed && !self.handed_any, word_count)
+        let loading = loading();
+        if !loading
+            && (translate_inline(deferring(), REWRITING.get(), stream_pressure)
+                || close_inline(tiny_at_close(), REWRITING.get(), self.closed && !self.handed_any, word_count))
         {
             recording.run_guarded();
             return;
         }
         let (wake, inline) = {
             let mut ready = held(&READY);
-            if !self.closed
+            if !loading
+                && !self.closed
                 && !REWRITING.get()
                 && !recording.required.load(Acquire)
                 && backpressure_active(ready.idle, ready.queue.len(), backlog_limit())
@@ -3693,6 +3744,18 @@ plain! {
     SYNC_WAIT sync_wait = super::sync_wait, (flags: u32, control: u32, address: u64, size: u64);
 }
 
+/// The calls that run the bound pipeline.
+#[inline]
+const fn uses_pipeline(op: u64) -> bool {
+    op == Plain::DRAW as u64
+        || op == Plain::DRAW_INDEXED as u64
+        || op == Plain::DISPATCH as u64
+        || op == Plain::DISPATCH_X as u64
+        || op == Plain::DISPATCH_MESH as u64
+        || op == Plain::DISPATCH_MESH_X as u64
+        || op == Plain::EXECUTE_INDIRECT as u64
+}
+
 const fn after(n: u64) -> u64 {
     Plain::END as u64 + n
 }
@@ -6541,6 +6604,22 @@ mod elision_tests {
         let lists = submitted(&[this, this]);
         assert!(lists.is_empty() && detach_parts(&lists).is_empty());
         assert!(submitted_as(this).is_null());
+    }
+
+    #[test]
+    fn a_front_knows_the_pipeline_its_next_dispatch_uses() {
+        let mut front = Front::default();
+        front.pipeline = 8;
+        front.expect(Plain::TOPOLOGY as u64, &[16]);
+        assert_eq!(front.pipeline, 8);
+        front.expect(Plain::SET_PIPELINE as u64, &[24]);
+        assert_eq!(front.pipeline, 24);
+        for op in [Plain::DISPATCH, Plain::DISPATCH_X, Plain::DRAW_INDEXED, Plain::DISPATCH_MESH_X, Plain::EXECUTE_INDIRECT] {
+            assert!(uses_pipeline(op as u64));
+        }
+        for op in [Plain::COPY_BUFFER, Plain::SET_PIPELINE, Plain::SYNC_WAIT] {
+            assert!(!uses_pipeline(op as u64));
+        }
     }
 
     #[test]

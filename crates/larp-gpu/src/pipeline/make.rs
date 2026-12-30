@@ -46,6 +46,7 @@ mod geometry;
 #[path = "headroom.rs"]
 mod headroom;
 mod hydrate;
+mod lookahead;
 mod prebind;
 
 /// Startup preload priority tiers for graphics pipelines kept resident in RAM.
@@ -821,6 +822,7 @@ impl Pending {
                 &KEPT_FOR_DRAWS
             };
             kept.fetch_add(u64::from(made.is_some()), Ordering::Relaxed);
+            if made.is_some() { HUD_READY.fetch_add(1, Ordering::Relaxed); }
             let _ = self.made.set(made);
             // Full fence before reading `DONE_WAITERS` in `notify_done` so a waiter
             // that increments `DONE_WAITERS` before re-checking `self.made.get()`
@@ -1299,6 +1301,9 @@ fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     if ask_again(first, workers(), p.queue_state.load(Ordering::Relaxed)) {
         start(p, REQUESTED);
     }
+    if first {
+        lookahead::asked(p);
+    }
     wait_until_ready(p, frame);
     let result = p.made.get();
     #[cfg(feature = "replay")]
@@ -1318,6 +1323,66 @@ fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         }
     }
     result?.as_ref()
+}
+
+/// Asks for `p` before the list that uses it is translated. Its first use
+/// ([`ready`]) still counts as its first ask.
+pub(super) fn expect(p: &Arc<Pending>) {
+    if p.made.get().is_none() && !matches!(p.queue_state.load(Ordering::Relaxed), REQUESTED | MAKING) {
+        start(p, REQUESTED);
+        if EXPECTED.fetch_add(1, Ordering::Relaxed) == 0 {
+            start_progress_window();
+            tracing::info!("pipelines: demand mode asks for pipelines as the title records their use");
+        }
+    }
+}
+
+/// Pipelines asked for by [`expect`].
+static EXPECTED: AtomicU64 = AtomicU64::new(0);
+
+static HUD_READY: AtomicU64 = AtomicU64::new(0);
+
+// Independent of present and the title's message loop. Only this thread
+// writes to the optional UI, so a stalled reader never blocks a draw.
+fn start_progress_window() {
+    if std::env::var_os("MOONSHINE_PROGRESS").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("moonshine-progress".into()).spawn(|| {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let Ok(path) = std::env::current_exe() else { return };
+        let Ok(mut ui) = Command::new(path.with_file_name("MoonshineProgress.exe"))
+            .arg(std::process::id().to_string()).stdin(Stdio::piped()).spawn()
+        else { tracing::warn!("Moonshine progress window unavailable"); return };
+        if let Some(mut stream) = ui.stdin.take() {
+            let mut playing = false;
+            loop {
+                playing |= world_drawn();
+                if writeln!(stream, "{} {} {} {}", HUD_READY.load(Ordering::Relaxed),
+                    waiting(), making_now(), u8::from(playing)).is_err() { break; }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+        let _ = ui.wait();
+    });
+}
+
+
+pub(crate) fn demand_lookahead() -> bool {
+    lookahead::on()
+}
+
+/// Whether the world is drawn: as the in-play cap has it ([`play_capped`]).
+pub(crate) fn world_drawn() -> bool {
+    let frame = crate::queue::presented();
+    if !play_capped(in_play(bulk_building(), frame), crate::host::recent_draws_per_frame()) {
+        return false;
+    }
+    // The first world frames still request a large burst of compute PSOs.
+    // Keep recording ahead through that burst, including intro camera changes.
+    static FIRST_WORLD: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    frame.saturating_sub(*FIRST_WORLD.get_or_init(|| frame)) >= 300
 }
 
 /// Whether an ask takes the queue's lock ([`start`]). The `first` ask
@@ -2528,6 +2593,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
         });
         CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
         let p = shared(p);
+        lookahead::created(&p);
         defer(&p);
         return p;
     }
@@ -3284,6 +3350,7 @@ fn progress() {
         let mut patience = Patience::new(batch_from, Instant::now());
         loop {
             std::thread::sleep(Duration::from_millis(250));
+            lookahead::tick();
             let waiting = WAITING.load(Ordering::Relaxed);
             let finished = FINISHED.load(Ordering::Relaxed);
             let elapsed = if demand { timer.elapsed(waiting, Instant::now()) } else { None };
@@ -4230,7 +4297,11 @@ fn next<'a>(
         }
         let bulk = bulk_building();
         let playing = in_play(bulk, crate::queue::presented());
-        let capped = play_capped(playing, crate::host::recent_draws_per_frame());
+        let capped = if startup_policy() == StartupPolicy::Demand {
+            world_drawn()
+        } else {
+            play_capped(playing, crate::host::recent_draws_per_frame())
+        };
         if IN_PLAY.load(Ordering::Relaxed) != capped {
             // Workers asleep on a lane they no longer serve (or may serve
             // again) look at the queue again under the new caps.
@@ -4239,7 +4310,14 @@ fn next<'a>(
                 work.signal().notify_all();
             }
         }
-        let (cap, req_cap) = capped_for_play(world_caps, in_play_cap(), capped);
+        // Demand mode has no startup batch: the menu and the world's load are
+        // where it compiles, with every worker until the world is drawn.
+        let caps = if startup_policy() == StartupPolicy::Demand && !capped {
+            (plan.steady, plan.steady)
+        } else {
+            world_caps
+        };
+        let (cap, req_cap) = capped_for_play(caps, in_play_cap(), capped);
         let mut headroom = None;
         let mut sample = || *headroom.get_or_insert_with(|| headroom::sample(headroom::MAX_AGE));
         if bulk && queue.pause_for_sample(worker, &mut sample) {
@@ -4277,6 +4355,15 @@ fn next<'a>(
             // immediately donate priority, even before the first make call.
             let slot = &PIPELINE_WORKER_SLOTS.get().unwrap()[worker];
             return Some(Job::Make(PipelineOwnerGuard::begin(p, slot, worker, bulk, current_bulk)));
+        }
+        // Compute the title is likely to ask for next, while nothing is asked for.
+        if work != Work::Parked && lookahead::on()
+            && sample().is_some_and(|(commit, ram, _)| commit.min(ram) >= RESUME_BYTES)
+            && let Some(p) = lookahead::pick(worker, capped)
+        {
+            queue.begin(worker, &p);
+            let slot = &PIPELINE_WORKER_SLOTS.get().unwrap()[worker];
+            return Some(Job::Deferred(PipelineOwnerGuard::begin(p, slot, worker, bulk, current_bulk)));
         }
         // Reserve a worker for demand and recheck after sampling outside QUEUE.
         let has_deferred = worker < DRAIN_WORKERS && !queue.deferred.is_empty();

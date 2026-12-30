@@ -219,6 +219,7 @@
 {"name": "LARP_DECAL_FINITE_MATH", "in": "classic", "about": "LARP_DECAL_FINITE_MATH (on unless 0, off or false): the programs of DECAL_FINITE_MATH guard their roots and reciprocals against non-finite results (larp-more-better v0.6.3 by_hash::DECAL_FINITE_MATH, GPL-3.0-or-later)."},
 {"name": "LARP_DEDUP_QUAD_LANES", "in": "classic", "about": "LARP_DEDUP_QUAD_LANES (default on)"},
 {"name": "LARP_DEEP_BARRIERS", "in": "classic", "about": "LARP_DEEP_BARRIERS: same-layout read-to-read texture barriers and read-to-read global barriers left out (orders_nothing)."},
+{"name": "LARP_DEMAND_LOOKAHEAD", "in": "classic", "about": "Demand mode: idle workers make the compute pipelines earlier runs used, and small neighbours of those just asked for (default on)."},
 {"name": "LARP_DEFERRED_DRAIN", "in": "classic", "about": "LMB v0.8.0 + VODKA v0.9.0-rc.2 runtime-only switches (none change a pipeline description)."},
 {"name": "LARP_DEFER_CLOSE", "in": "classic", "about": "0 / off turns it off): a submission whose last sent title list is still parked open (LARP_DEFER_CLOSE) but cannot take the submission's maintenance (it ends at a bottom-of-pipe value write, so its fence mark follows it) keeps that list open for the copies back and the card compare, which are …"},
 {"name": "LARP_DEFER_LISTS", "in": "classic", "about": "A frame the title presented (crate::host's meter): with LARP_DEFER_LISTS=auto, tells adapt, which may switch who translates.", "value": "1"},
