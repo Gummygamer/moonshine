@@ -21,7 +21,13 @@ set "LARP_ASYNC_COMPUTE=0"
 set "LARP_FRAME_RATE=30"
 set "LARP_UPSCALER=off"
 set "LARP_TEXTURE_DETAIL=2 levels down"
-set "LARP_RESOLUTION=1920x1080"
+rem RTX 3060 Laptop 6 GB. Keep room below the observed 5226 MB DXGI budget.
+rem Prefer near detail. Use --low-vram for a smaller output if needed.
+set "LARP_DRAW_SCALE=80%%"
+set "LARP_FULL_REFLECTIONS=off"
+set "LARP_RESOLUTION=1600x900"
+if /i "%~1"=="--low-vram" set "LARP_RESOLUTION=1280x720"
+set "LARP_COPY_SLAB_BUDGET=1"
 set "LARP_DSTORAGE_CACHE_GB=4"
 set "action=--execute"
 if /i "%~1"=="--check" (
@@ -33,7 +39,7 @@ if /i "%~1"=="--check" (
 echo Moonshine - demand mode, parallel recording and full pipeline waits
 if not exist MoonshineProgress.exe exit /b 2
 if defined action if not exist "%LARP_DATA_DIR%\7952987A" goto missing
-moonshine-demand.exe run "%LARP_GAME_DIR%\game_scarlett_master.exe" --console series-s %action%
+moonshine-demand.exe run "%LARP_GAME_DIR%\game_scarlett_master.exe" --console series-s --card-budget 4608 --stream-budget 1280 %action%
 exit /b %errorlevel%
 :missing
 echo Check D:\MoonshineDemand\MoonshineDemand and D:\Tequila\data.
