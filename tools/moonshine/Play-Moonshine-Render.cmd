@@ -22,18 +22,19 @@ set "LARP_FRAME_RATE=30"
 set "LARP_UPSCALER=off"
 set "LARP_TEXTURE_DETAIL=2 levels down"
 rem RTX 3060 Laptop 6 GB. Keep room below the observed 5226 MB DXGI budget.
-rem Prefer near detail. Use --low-vram for a smaller output if needed.
-set "LARP_DRAW_SCALE=80%%"
+rem Reserve space before copy heaps grow during world loading.
+set "LARP_COPY_ADMIT_RESERVE_MB=1408"
+set "LARP_DRAW_SCALE=60%%"
 set "LARP_FULL_REFLECTIONS=off"
-set "LARP_RESOLUTION=1600x900"
+set "LARP_RESOLUTION=1280x720"
 set "LARP_MOONSHINE_PERCEPTUAL=1"
+if /i "%~1"=="--900p" set "LARP_RESOLUTION=1600x900"
 if /i "%~1"=="--1080p" set "LARP_RESOLUTION=1920x1080"
 if /i "%~1"=="--baseline" set "LARP_MOONSHINE_PERCEPTUAL=0"
 if /i "%~1"=="--low-vram" (
- set "LARP_MOONSHINE_PERCEPTUAL=0"
- set "LARP_RESOLUTION=1280x720"
+ set "LARP_DRAW_SCALE=40%%"
 )
-echo Moonshine - perceptual detail %LARP_MOONSHINE_PERCEPTUAL%, output %LARP_RESOLUTION%
+echo Moonshine - perceptual detail %LARP_MOONSHINE_PERCEPTUAL%, output %LARP_RESOLUTION%, distance %LARP_DRAW_SCALE%
 set "LARP_COPY_SLAB_BUDGET=1"
 set "LARP_DSTORAGE_CACHE_GB=4"
 set "action=--execute"

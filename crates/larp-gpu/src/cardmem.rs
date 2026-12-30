@@ -456,11 +456,9 @@ pub fn texture_drop() -> u32 {
 pub fn band_drop(band: u32) -> u32 {
     BAND_CALLS.fetch_add(1, Relaxed);
     let pressure = PRESSURE_LEVEL.load(Relaxed) as u32;
-    let mut base = texture_drop();
-    if larp_shader::perceptual::enabled() {
-        base = larp_shader::perceptual::near_drop(base, pressure, band);
-    }
-    base.max(adaptive_drop(pressure, band))
+    // Distance alone cannot identify priority materials. Keep the streaming
+    // floor intact and select finer resident samples in the shader instead.
+    texture_drop().max(adaptive_drop(pressure, band))
 }
 
 /// Bands chosen since the start, for the pressure's periodic line.

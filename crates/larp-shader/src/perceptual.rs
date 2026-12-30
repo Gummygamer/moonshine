@@ -5,16 +5,6 @@ pub fn enabled() -> bool {
     *ON.get_or_init(|| std::env::var("LARP_MOONSHINE_PERCEPTUAL").as_deref() == Ok("1"))
 }
 
-// The band hook has no object identity. Spend one extra mip only on
-// the closest band, and surrender it as soon as pressure starts rising.
-pub fn near_drop(base: u32, pressure: u32, band: u32) -> u32 {
-    if band == 3 && pressure == 0 {
-        base.min(1)
-    } else {
-        base
-    }
-}
-
 pub(crate) fn material(container: &[u8]) -> Option<(&'static str, f32)> {
     let end = container.windows(8).position(|w| w == b"_Wrapped")?;
     let head = &container[..end];
@@ -31,20 +21,21 @@ pub(crate) fn material(container: &[u8]) -> Option<(&'static str, f32)> {
     }
     if pass == "PBR_MATERIAL_SKIN"
         || pass.starts_with("PBR_MATERIAL_SKIN_")
-        || pass.starts_with("DeferredPedTextured")
     {
+        Some(("skin/ped", -0.75))
+    } else if pass.starts_with("DeferredPedTextured") {
         Some(("skin/ped", -0.5))
     } else if pass == "PBR_MATERIAL_HAIR"
         || pass.starts_with("PBR_MATERIAL_HAIR_")
         || pass == "HairStrandGBuffer"
     {
-        Some(("hair", -0.25))
+        Some(("hair", -0.375))
     } else if pass.starts_with("PropVehicleDeferred")
         || (pass.starts_with("VehicleLivery") && pass.contains("Deferred"))
     {
-        Some(("vehicle", -0.5))
+        Some(("vehicle", -0.625))
     } else if pass == "ResolveWaterSurface" {
-        Some(("water", -0.25))
+        Some(("water", -0.375))
     } else {
         None
     }
@@ -75,15 +66,16 @@ mod tests {
         }
     }
     #[test]
-    fn preserves_pressure_and_user_quality() {
-        for band in 0..=3 {
-            for level in 0..=4 {
-                assert_eq!(
-                    near_drop(2, level, band),
-                    if level == 0 && band == 3 { 1 } else { 2 }
-                );
-                assert_eq!(near_drop(0, level, band), 0);
-            }
+    fn selected_material_bias() {
+        for (pass, bias) in [
+            ("PBR_MATERIAL_SKIN", -0.75),
+            ("DeferredPedTextured", -0.5),
+            ("HairStrandGBuffer", -0.375),
+            ("PropVehicleDeferred", -0.625),
+            ("ResolveWaterSurface", -0.375),
+        ] {
+            let name = format!("PS_{pass}_12345678_Wrapped");
+            assert_eq!(material(name.as_bytes()).unwrap().1, bias);
         }
     }
 }
